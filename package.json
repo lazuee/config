@@ -1,10 +1,10 @@
 {
   "name": "@lazuee/config",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Shared TypeScript, Oxlint, and Oxfmt configs for my projects.",
   "files": [
     ".dist",
-    "scripts",
+    "scripts/link-typescript-5.ts",
     "*.json"
   ],
   "type": "module",
@@ -79,12 +79,12 @@
     "postinstall": "bun run scripts/link-typescript-5.ts"
   },
   "devDependencies": {
-    "@oxlint/plugins": "^1.94.0",
-    "@types/bun": "^1.4.4",
+    "@oxlint/plugins": "^1.95.0",
+    "@types/bun": "^1.4.5",
     "eslint-plugin-github": "^6.1.2",
-    "eslint-plugin-sonarjs": "^4.2.2",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "oxfmt": "^0.71.0",
-    "oxlint": "^1.94.0",
+    "oxlint": "^1.95.0",
     "oxlint-plugin-react-doctor": "^0.9.23",
     "oxlint-tailwindcss": "^1.17.2",
     "typescript": "7",
@@ -92,11 +92,11 @@
   },
   "peerDependencies": {
     "eslint-plugin-github": ">= 6",
-    "eslint-plugin-sonarjs": ">= 4.2.2",
+    "eslint-plugin-sonarjs": ">= 4.2.3",
     "oxfmt": ">= 0.71.0",
-    "oxlint": ">= 1.86.0",
-    "oxlint-plugin-react-doctor": ">= 0.9.14",
-    "oxlint-tailwindcss": ">= 1.14.0",
+    "oxlint": ">= 1.95.0",
+    "oxlint-plugin-react-doctor": ">= 0.9.23",
+    "oxlint-tailwindcss": ">= 1.17.2",
     "typescript": ">= 7"
   },
   "peerDependenciesMeta": {

@@ -46,48 +46,6 @@ describe("toPascalCase", () => {
 describe("interface-pascal-case (cli integration)", () => {
   const pluginBundle = ensurePluginBundle();
 
-  function lintFixture(files: Record<string, string>, fix = false) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "interface-pascal-case-cli-"));
-
-    fs.writeFileSync(
-      path.join(root, ".oxlintrc.json"),
-      JSON.stringify({
-        jsPlugins: [pluginBundle],
-        rules: { "lazuee/interface-pascal-case": "error" },
-      }),
-    );
-
-    for (const [relativePath, source] of Object.entries(files)) {
-      const target = path.join(root, relativePath);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, source);
-    }
-
-    const args = [oxBinary, "--config", ".oxlintrc.json", "--format=json"];
-    if (fix) args.push("--fix");
-    args.push(".");
-
-    const result = Bun.spawnSync(args, { cwd: root });
-    // SAFETY: `--format=json` makes oxlint emit its own report shape, so the
-    // parsed value has exactly the `diagnostics` field read below
-    const report = JSON.parse(result.stdout.toString()) as { diagnostics: Diagnostic[] };
-    const sources = Object.fromEntries(
-      Object.keys(files).map((relativePath) => [
-        relativePath,
-        fs.readFileSync(path.join(root, relativePath), "utf-8"),
-      ]),
-    );
-
-    fs.rmSync(root, { force: true, recursive: true });
-
-    return {
-      messages: report.diagnostics
-        .filter((diagnostic) => diagnostic.code.includes("interface-pascal-case"))
-        .map((diagnostic) => diagnostic.message),
-      sources,
-    };
-  }
-
   test("reports the prefer-alias style message", () => {
     const { messages } = lintFixture({ "src/thing.ts": "interface myThing {}\n" });
 
@@ -159,4 +117,46 @@ describe("interface-pascal-case (cli integration)", () => {
 
     expect(messages).toEqual(["Interface name café must use PascalCase"]);
   });
+
+  function lintFixture(files: Record<string, string>, fix = false) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "interface-pascal-case-cli-"));
+
+    fs.writeFileSync(
+      path.join(root, ".oxlintrc.json"),
+      JSON.stringify({
+        jsPlugins: [pluginBundle],
+        rules: { "lazuee/interface-pascal-case": "error" },
+      }),
+    );
+
+    for (const [relativePath, source] of Object.entries(files)) {
+      const target = path.join(root, relativePath);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, source);
+    }
+
+    const args = [oxBinary, "--config", ".oxlintrc.json", "--format=json"];
+    if (fix) args.push("--fix");
+    args.push(".");
+
+    const { stdout } = Bun.spawnSync(args, { cwd: root });
+    // SAFETY: `--format=json` makes oxlint emit its own report shape, so the
+    // parsed value has exactly the `diagnostics` field read below
+    const { diagnostics } = JSON.parse(stdout.toString()) as { diagnostics: Diagnostic[] };
+    const sources = Object.fromEntries(
+      Object.keys(files).map((relativePath) => [
+        relativePath,
+        fs.readFileSync(path.join(root, relativePath), "utf-8"),
+      ]),
+    );
+
+    fs.rmSync(root, { force: true, recursive: true });
+
+    return {
+      messages: diagnostics
+        .filter(({ code }) => code.includes("interface-pascal-case"))
+        .map(({ message }) => message),
+      sources,
+    };
+  }
 });

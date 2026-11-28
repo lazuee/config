@@ -30,14 +30,14 @@ interface DependencyFields {
 
 // SAFETY: only the dependency maps are read below; the JSON import describes
 // them exactly, it just does not widen them to an index signature on its own
-const dependencyFields = data as DependencyFields;
+const { dependencies, optionalDependencies, peerDependencies } = data as DependencyFields;
 
 const external = Object.keys({
-  ...dependencyFields.dependencies,
-  ...dependencyFields.peerDependencies,
+  ...dependencies,
+  ...peerDependencies,
   // Optional peers are still peers: inlining one would freeze the consumer's
   // version into the bundle instead of resolving theirs
-  ...dependencyFields.optionalDependencies,
+  ...optionalDependencies,
 });
 
 // tsc refuses file arguments while a tsconfig.json is present (TS5112), so the
@@ -70,7 +70,7 @@ try {
 
 // `path.dirname` yields `"."` for a top-level entrypoint but `path.relative`
 // yields `""` for the staging root, so both sides are keyed the same way
-const outputDirKey = (relativeDir: string): string => (relativeDir === "" ? "." : relativeDir);
+const outputDirKey = (relativeDir: string) => (relativeDir === "" ? "." : relativeDir);
 
 const entrypointDirs = new Set(
   entrypoints.map((entrypoint) => outputDirKey(path.dirname(entrypoint))),
@@ -82,6 +82,8 @@ interface StagingDir {
   doomed: string[];
   keptCount: number;
 }
+
+const { doomed, subdirs } = planStagingPrune(staging);
 
 /**
  * tsc follows transitive imports, so it also emits declarations for files that
@@ -97,31 +99,29 @@ function planStagingPrune(directory: string): StagingDir {
     const target = path.join(directory, entry.name);
 
     if (entry.isDirectory()) plan.subdirs.push(planStagingPrune(target));
-    else if (entrypointDirs.has(directoryKey)) plan.keptCount += 1;
+    else if (entrypointDirs.has(directoryKey)) ++plan.keptCount;
     else plan.doomed.push(target);
   }
 
   return plan;
 }
 
-function isStagingDirEmpty(plan: StagingDir): boolean {
-  return plan.keptCount === 0 && plan.subdirs.every(isStagingDirEmpty);
-}
+const removals = [...doomed, ...subdirs.flatMap(collectStagingRemovals)];
 
 function collectStagingRemovals(plan: StagingDir): string[] {
   // Deleting an emptied directory takes its whole subtree with it; otherwise
   // only the non-entrypoint files are removed and the folder stays for its
   // entrypoint declarations
-  if (isStagingDirEmpty(plan)) return [plan.path];
-
-  return [...plan.doomed, ...plan.subdirs.flatMap(collectStagingRemovals)];
+  return isStagingDirEmpty(plan)
+    ? [plan.path]
+    : [...plan.doomed, ...plan.subdirs.flatMap(collectStagingRemovals)];
 }
-
-const stagingPlan = planStagingPrune(staging);
-const removals = [...stagingPlan.doomed, ...stagingPlan.subdirs.flatMap(collectStagingRemovals)];
+function isStagingDirEmpty(plan: StagingDir): boolean {
+  return plan.keptCount === 0 && plan.subdirs.every(isStagingDirEmpty);
+}
 await Promise.all(removals.map((target) => rm(target, { recursive: true })));
 
-const result = await Bun.build({
+const { logs, outputs, success } = await Bun.build({
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
@@ -132,17 +132,17 @@ const result = await Bun.build({
   outdir: staging,
 });
 
-if (!result.success) {
-  for (const log of result.logs) console.error(log);
+if (!success) {
+  for (const log of logs) console.error(log);
 
   await rm(staging, { force: true, recursive: true });
   process.exit(1);
 }
 
 // Sizes are only readable while the outputs still live in the staging dir
-const artifacts = result.outputs.map((output) => ({
-  name: path.relative(cwd, output.path).replace(`.dist-staging${path.sep}`, ".dist/"),
-  size: output.size,
+const artifacts = outputs.map(({ path: outputPath, size }) => ({
+  name: path.relative(cwd, outputPath).replace(`.dist-staging${path.sep}`, ".dist/"),
+  size,
 }));
 
 // Only replace a working build once the new one is complete

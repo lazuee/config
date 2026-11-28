@@ -2,44 +2,6 @@
 import { defineRule } from "@oxlint/plugins";
 import type { Context, ESTree, Fixer } from "@oxlint/plugins";
 
-/**
- * Removes the `accessibility` keyword plus the whitespace after it. Only used
- * where dropping the keyword is the whole fix (`public`, which is the default);
- * `private`/`protected` also need a `#` rename, so they stay manual
- */
-/**
- * Search window for the accessibility keyword. Decorators and other modifiers
- * can precede it, so the keyword is located in the source rather than assumed
- * at `range[0]`
- */
-function findAccessibilityRange(
-  context: Context,
-  node: ESTree.PropertyDefinition | ESTree.MethodDefinition,
-  accessibility: string,
-): [number, number] {
-  const text = context.sourceCode.text.slice(node.range[0]);
-  const offset = text.search(new RegExp(`\\b${accessibility}\\b`, "u"));
-  const start = node.range[0] + Math.max(offset, 0);
-
-  return [start, start + accessibility.length];
-}
-
-function removeAccessibilityFix(
-  context: Context,
-  node: ESTree.PropertyDefinition | ESTree.MethodDefinition,
-) {
-  const { accessibility } = node;
-
-  // Callers already gate on `public`, so this is only a type narrowing aid
-  if (!accessibility) return;
-
-  const [start, end] = findAccessibilityRange(context, node, accessibility);
-  // Eat one following space so `public x` becomes `x`, not ` x`
-  const trailing = context.sourceCode.text.charAt(end) === " " ? end + 1 : end;
-
-  return (fixer: Fixer) => fixer.replaceTextRange([start, trailing], "");
-}
-
 export const noTypescriptAccessibility = defineRule({
   meta: {
     fixable: "code" as const,
@@ -96,3 +58,41 @@ export const noTypescriptAccessibility = defineRule({
     };
   },
 });
+
+function removeAccessibilityFix(
+  context: Context,
+  node: ESTree.PropertyDefinition | ESTree.MethodDefinition,
+) {
+  const { accessibility } = node;
+
+  // Callers already gate on `public`, so this is only a type narrowing aid
+  if (!accessibility) return;
+
+  const [start, end] = findAccessibilityRange(context, node, accessibility);
+  // Eat one following space so `public x` becomes `x`, not ` x`
+  const trailing = context.sourceCode.text.charAt(end) === " " ? end + 1 : end;
+
+  return (fixer: Fixer) => fixer.replaceTextRange([start, trailing], "");
+}
+
+/**
+ * Removes the `accessibility` keyword plus the whitespace after it. Only used
+ * where dropping the keyword is the whole fix (`public`, which is the default);
+ * `private`/`protected` also need a `#` rename, so they stay manual
+ */
+/**
+ * Search window for the accessibility keyword. Decorators and other modifiers
+ * can precede it, so the keyword is located in the source rather than assumed
+ * at `range[0]`
+ */
+function findAccessibilityRange(
+  { sourceCode }: Context,
+  { range }: ESTree.PropertyDefinition | ESTree.MethodDefinition,
+  accessibility: string,
+) {
+  const text = sourceCode.text.slice(range[0]);
+  const offset = text.search(new RegExp(`\\b${accessibility}\\b`, "u"));
+  const start = range[0] + Math.max(offset, 0);
+
+  return [start, start + accessibility.length] as const;
+}

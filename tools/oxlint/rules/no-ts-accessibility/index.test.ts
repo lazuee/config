@@ -18,39 +18,6 @@ interface Diagnostic {
 describe("no-ts-accessibility (cli integration)", () => {
   const pluginBundle = ensurePluginBundle();
 
-  function lintFixture(source: string, fix = false) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "no-ts-accessibility-cli-"));
-
-    fs.writeFileSync(
-      path.join(root, ".oxlintrc.json"),
-      JSON.stringify({
-        jsPlugins: [pluginBundle],
-        rules: { "lazuee/no-ts-accessibility": "error" },
-      }),
-    );
-    fs.mkdirSync(path.join(root, "src"));
-    fs.writeFileSync(path.join(root, "src/thing.ts"), source);
-
-    const args = [oxBinary, "--config", ".oxlintrc.json", "--format=json"];
-    if (fix) args.push("--fix");
-    args.push(".");
-
-    const result = Bun.spawnSync(args, { cwd: root });
-    // SAFETY: `--format=json` makes oxlint emit its own report shape, so the
-    // parsed value has exactly the `diagnostics` field read below
-    const report = JSON.parse(result.stdout.toString()) as { diagnostics: Diagnostic[] };
-    const fixed = fs.readFileSync(path.join(root, "src/thing.ts"), "utf-8");
-
-    fs.rmSync(root, { force: true, recursive: true });
-
-    return {
-      messages: report.diagnostics
-        .filter((diagnostic) => diagnostic.code.includes("no-ts-accessibility"))
-        .map((diagnostic) => diagnostic.message),
-      fixed,
-    };
-  }
-
   test("reports public fields, methods and constructors", () => {
     const { messages } = lintFixture(
       "class A {\n  public x = 1;\n  public m() {}\n  constructor(public z: number) {}\n}\n",
@@ -95,4 +62,37 @@ describe("no-ts-accessibility (cli integration)", () => {
 
     expect(messages).toEqual([]);
   });
+
+  function lintFixture(source: string, fix = false) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "no-ts-accessibility-cli-"));
+
+    fs.writeFileSync(
+      path.join(root, ".oxlintrc.json"),
+      JSON.stringify({
+        jsPlugins: [pluginBundle],
+        rules: { "lazuee/no-ts-accessibility": "error" },
+      }),
+    );
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/thing.ts"), source);
+
+    const args = [oxBinary, "--config", ".oxlintrc.json", "--format=json"];
+    if (fix) args.push("--fix");
+    args.push(".");
+
+    const { stdout } = Bun.spawnSync(args, { cwd: root });
+    // SAFETY: `--format=json` makes oxlint emit its own report shape, so the
+    // parsed value has exactly the `diagnostics` field read below
+    const { diagnostics } = JSON.parse(stdout.toString()) as { diagnostics: Diagnostic[] };
+    const fixed = fs.readFileSync(path.join(root, "src/thing.ts"), "utf-8");
+
+    fs.rmSync(root, { force: true, recursive: true });
+
+    return {
+      messages: diagnostics
+        .filter(({ code }) => code.includes("no-ts-accessibility"))
+        .map(({ message }) => message),
+      fixed,
+    };
+  }
 });

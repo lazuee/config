@@ -28,6 +28,8 @@ const sortImportsConfig = {
   sortSideEffects: true,
 } satisfies SortImportsConfig;
 
+const inheritedGroups = sortImportsConfig.customGroups ?? [];
+
 const sortImportsBackendConfig = {
   ...sortImportsConfig,
   customGroups: [
@@ -40,7 +42,7 @@ const sortImportsBackendConfig = {
       elementNamePattern: ["hono", "hono/**", "@hono/**", "hono-**"],
       groupName: "honojs",
     },
-    ...(sortImportsConfig.customGroups ?? []),
+    ...inheritedGroups,
   ],
   groups: [
     "node-builtin",
@@ -101,7 +103,7 @@ const sortImportsFrontendConfig = {
       elementNamePattern: ["@/components/**"],
       groupName: "alias-components",
     },
-    ...(sortImportsConfig.customGroups ?? []),
+    ...inheritedGroups,
   ],
   groups: [
     "node-builtin",

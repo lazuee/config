@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { vendorFromGit } from "./vendor-git";
-import type { AuxiliaryBundle, Replacement, VendorResult } from "./vendor-git";
+import type { AuxiliaryBundle, Replacement } from "./vendor-git";
 
 export interface VendorOptions {
   /** Git URL of the upstream plugin to vendor */
@@ -32,7 +32,7 @@ export const buildVendor = ({
   auxiliary,
   replacements,
   checkOnly = false,
-}: VendorOptions): Promise<VendorResult> => {
+}: VendorOptions) => {
   const resolvedOutDir = path.join(import.meta.dirname, "../tools/oxlint/config/vendors");
   if (!existsSync(resolvedOutDir)) mkdirSync(resolvedOutDir, { recursive: true });
 
@@ -60,7 +60,7 @@ export const buildVendor = ({
 
 type VendorBase = Omit<VendorOptions, "checkOnly">;
 
-const parseArgs = (base: VendorBase): VendorOptions => {
+const parseArgs = (base: VendorBase) => {
   const args = process.argv.slice(2);
   const checkOnly = args.includes("--check");
   const positional = args.filter((arg) => arg !== "--check");
@@ -75,7 +75,7 @@ if (import.meta.main) {
   const vendors: VendorBase[] = [
     {
       repoUrl: "https://github.com/dmmulroy/anti-slop.git",
-      ref: "13909c9e07590f5a85d93c62712259fe14a883f7",
+      ref: "63dbb09f73438e550a6991dc6d778f979ffbf183",
       entrypoint: "src/index.ts",
       namespace: "anti-slop",
     },
@@ -84,6 +84,12 @@ if (import.meta.main) {
       ref: "c38f7d691de1bff60da2f774a330f2a4a3cb3ff7",
       entrypoint: "src/index.ts",
       namespace: "no-comment-slop",
+    },
+    {
+      repoUrl: "https://github.com/BastiDood/slopstopper.git",
+      ref: "0c405782ceecfdf4bdbbd34abc27e9a4d549e989",
+      entrypoint: "plugins/slopstopper/src/index.ts",
+      namespace: "slopstopper",
     },
     {
       repoUrl: "https://github.com/shadcn-ui/lint",

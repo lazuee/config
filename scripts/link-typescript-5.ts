@@ -43,7 +43,7 @@ const versionOf = (packageDirectory: string): number | null => {
 
   const match = /"version":\s*"(?<major>\d+)/u.exec(readFileSync(manifest, "utf-8"));
 
-  return match?.groups?.major === undefined ? null : Number(match.groups.major);
+  return typeof match?.groups?.major === "undefined" ? null : Number(match.groups.major);
 };
 
 const apiUtils = resolveFrom(projectRoot, "ts-api-utils");
@@ -65,15 +65,16 @@ const replacement = resolveFrom(projectRoot, "typescript-5");
 
 if (!replacement) {
   console.warn(
-    "link-typescript-5: ts-api-utils is running on a TypeScript it cannot read; add `bun add -d typescript-5@npm:typescript@5.9.3`",
+    "link-typescript-5: ts-api-utils is running on a TypeScript it cannot read; add `bun add -d typescript-5@npm:typescript@5` to your project to fix it",
   );
   process.exit(0);
 }
 
 rmSync(nested, { recursive: true, force: true });
 mkdirSync(path.dirname(nested), { recursive: true });
+const relativeTarget = path.relative(path.dirname(nested), replacement);
 symlinkSync(
-  path.relative(path.dirname(nested), replacement) || ".",
+  relativeTarget === "" ? "." : relativeTarget,
   nested,
   process.platform === "win32" ? "junction" : "dir",
 );

@@ -5,25 +5,6 @@ import path from "node:path";
 
 import { loadTsConfigAliases, stripJsonComments } from "./tsconfig";
 
-function fixture(files: Record<string, string>): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tsconfig-aliases-"));
-
-  for (const [name, source] of Object.entries(files)) {
-    const target = path.join(root, name);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, source);
-  }
-
-  return root;
-}
-
-/** Binary-safe mtime bump: a rewrite in the same millisecond is invisible otherwise */
-function touch(filePath: string, source: string, seconds: number): void {
-  fs.writeFileSync(filePath, source);
-  const time = new Date(Date.now() + seconds * 1000);
-  fs.utimesSync(filePath, time, time);
-}
-
 describe("stripJsonComments", () => {
   it("keeps a URL inside a value while stripping comments and trailing commas", () => {
     const source = `{
@@ -48,7 +29,9 @@ describe("loadTsConfigAliases", () => {
       "tsconfig.json": JSON.stringify({ extends: "./tsconfig.base.json" }),
     });
 
-    expect(loadTsConfigAliases(root).aliasPatterns).toEqual({ "@base/*": ["./b/*"] });
+    const { aliasPatterns } = loadTsConfigAliases(root);
+
+    expect(aliasPatterns).toEqual({ "@base/*": ["./b/*"] });
     fs.rmSync(root, { force: true, recursive: true });
   });
 
@@ -59,12 +42,16 @@ describe("loadTsConfigAliases", () => {
     });
     const base = path.join(root, "tsconfig.base.json");
 
-    expect(loadTsConfigAliases(root).aliasPatterns).toEqual({ "@old/*": ["./o/*"] });
+    const { aliasPatterns } = loadTsConfigAliases(root);
+
+    expect(aliasPatterns).toEqual({ "@old/*": ["./o/*"] });
 
     // The root file is untouched here; only the parent changed
     touch(base, JSON.stringify({ compilerOptions: { paths: { "@new/*": ["./n/*"] } } }), 1);
 
-    expect(loadTsConfigAliases(root).aliasPatterns).toEqual({ "@new/*": ["./n/*"] });
+    const { aliasPatterns: rereadPatterns } = loadTsConfigAliases(root);
+
+    expect(rereadPatterns).toEqual({ "@new/*": ["./n/*"] });
     fs.rmSync(root, { force: true, recursive: true });
   });
 
@@ -76,11 +63,15 @@ describe("loadTsConfigAliases", () => {
       "tsconfig.json": JSON.stringify({ extends: "./tsconfig.base.json" }),
     });
 
-    expect(loadTsConfigAliases(root).aliasPatterns).toEqual({ "@gone/*": ["./g/*"] });
+    const { aliasPatterns } = loadTsConfigAliases(root);
+
+    expect(aliasPatterns).toEqual({ "@gone/*": ["./g/*"] });
 
     fs.rmSync(path.join(root, "tsconfig.base.json"));
 
-    expect(loadTsConfigAliases(root).aliasPatterns).toEqual({});
+    const { aliasPatterns: removedPatterns } = loadTsConfigAliases(root);
+
+    expect(removedPatterns).toEqual({});
     fs.rmSync(root, { force: true, recursive: true });
   });
 
@@ -91,3 +82,22 @@ describe("loadTsConfigAliases", () => {
     fs.rmSync(root, { force: true, recursive: true });
   });
 });
+
+function fixture(files: Record<string, string>) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tsconfig-aliases-"));
+
+  for (const [name, source] of Object.entries(files)) {
+    const target = path.join(root, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, source);
+  }
+
+  return root;
+}
+
+/** Binary-safe mtime bump: a rewrite in the same millisecond is invisible otherwise */
+function touch(filePath: string, source: string, seconds: number) {
+  fs.writeFileSync(filePath, source);
+  const time = new Date(Date.now() + seconds * 1000);
+  fs.utimesSync(filePath, time, time);
+}

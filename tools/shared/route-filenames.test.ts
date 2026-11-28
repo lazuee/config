@@ -2,11 +2,6 @@ import { describe, expect, test } from "bun:test";
 
 import { PAGE_ROUTE_FILENAME_PATTERN, ROUTE_FILE_GLOB } from "./route-filenames";
 
-/** Whether `filename` satisfies the Astro/Next.js page-route grammar */
-function isPageRoute(filename: string): boolean {
-  return new RegExp(PAGE_ROUTE_FILENAME_PATTERN, "u").test(filename);
-}
-
 describe("PAGE_ROUTE_FILENAME_PATTERN", () => {
   test.each(["index", "posts", "my-page", "logo", "style.css", "rss.xml"])(
     "accepts the plain page name %p",
@@ -31,6 +26,11 @@ describe("PAGE_ROUTE_FILENAME_PATTERN", () => {
     expect(isPageRoute(filename)).toBe(false),
   );
 });
+
+/** Whether `filename` satisfies the Astro/Next.js page-route grammar */
+function isPageRoute(filename: string) {
+  return new RegExp(PAGE_ROUTE_FILENAME_PATTERN, "u").test(filename);
+}
 
 describe("ROUTE_FILE_GLOB", () => {
   test("covers the route directory in every source extension", () => {

@@ -7,21 +7,6 @@ import type { ExternalPluginEntry } from "oxlint";
 
 import { selectJsPlugins } from "./index";
 
-/** Plugin names of a selected preset; entries may also be bare specifier strings */
-/** Entries may also be bare specifier strings, so narrow before reading a name */
-function isNamedPlugin(entry: ExternalPluginEntry): entry is { name: string; specifier: string } {
-  return typeof entry !== "string";
-}
-
-function pluginNames(config: ReturnType<typeof selectJsPlugins>): string[] {
-  return (config.jsPlugins ?? []).map((entry) => (isNamedPlugin(entry) ? entry.name : entry));
-}
-
-/** Rule ids of a selected preset, sorted so assertions stay order-independent */
-function ruleIds(config: ReturnType<typeof selectJsPlugins>): string[] {
-  return Object.keys(config.rules ?? {}).toSorted();
-}
-
 describe("selectJsPlugins", () => {
   test("keeps the rules of every selected plugin", () => {
     const config = selectJsPlugins(["lazuee"]);
@@ -52,17 +37,69 @@ describe("selectJsPlugins", () => {
     expect(ruleIds(config).some((rule) => rule.startsWith("sonarjs/"))).toBe(false);
   });
 
+  test("leaves the slopstopper rules anti-slop already covers to anti-slop", () => {
+    const { rules } = selectJsPlugins(["anti-slop", "slopstopper"]);
+    const shared = [
+      "no-known-value-widening",
+      "no-unknown-returns",
+      "no-unknown-type-aliases",
+      "no-unsafe-dictionary-type",
+    ];
+
+    for (const rule of shared) {
+      expect(rules?.[`anti-slop/${rule}`]).toBe("error");
+      expect(rules?.[`slopstopper/${rule}`]).toBe("off");
+    }
+  });
+
+  test("enables every slopstopper rule that anti-slop does not cover", () => {
+    const config = selectJsPlugins(["slopstopper"]);
+
+    // Rule ids come from the vendored bundle, so a dropped upstream rule and a
+    // rule added to the vendor without a config entry both surface here
+    expect(ruleIds(config)).toEqual(
+      expect.arrayContaining(["slopstopper/stepdown-order", "slopstopper/prefer-de-morgan"]),
+    );
+    expect(ruleIds(config).filter((rule) => rule.startsWith("slopstopper/"))).toHaveLength(41);
+  });
+
+  test("keeps a core rule a selected plugin turns off", () => {
+    const { rules } = selectJsPlugins(["slopstopper"]);
+
+    // slopstopper pins no-plusplus/no-use-before-define off, but neither rule
+    // carries its prefix, so the prefix filter alone would drop them
+    expect(rules?.["no-plusplus"]).toBe("off");
+    expect(rules?.["no-use-before-define"]).toBe("off");
+    expect(rules?.["unicorn/no-typeof-undefined"]).toBe("off");
+  });
+
+  test("keeps the anti-slop typeof exemption the slopstopper preset needs", () => {
+    const { rules } = selectJsPlugins(["anti-slop", "slopstopper"]);
+
+    // The preset re-enables it with allowInTypeGuards rather than leaving
+    // anti-slop's bare "error"
+    expect(rules?.["anti-slop/no-runtime-typeof"]).toEqual(["error", { allowInTypeGuards: true }]);
+    expect(rules?.["slopstopper/no-type-predicates"]).toBe("off");
+  });
+
+  test("keeps the slopstopper scripts override", () => {
+    const { overrides } = selectJsPlugins(["slopstopper"]);
+
+    expect(overrides?.[0]?.files).toEqual(["scripts/**"]);
+    expect(overrides?.[0]?.rules?.["slopstopper/no-positional-scalars"]).toBe("off");
+  });
+
   test("keeps each plugin's own overrides", () => {
-    const config = selectJsPlugins(["sonarjs"]);
+    const { overrides } = selectJsPlugins(["sonarjs"]);
 
     // The test-file override sonarjs ships still applies, and only for it
-    expect(config.overrides?.[0]?.rules).toEqual({ "sonarjs/no-duplicate-string": "off" });
+    expect(overrides?.[0]?.rules).toEqual({ "sonarjs/no-duplicate-string": "off" });
   });
 
   test("filters override rules too, not just top-level rules", () => {
-    const config = selectJsPlugins(["lazuee"]);
+    const { overrides } = selectJsPlugins(["lazuee"]);
 
-    for (const override of config.overrides ?? [])
+    for (const override of overrides ?? [])
       for (const rule of Object.keys(override.rules ?? {}))
         expect(rule.startsWith("lazuee/")).toBe(true);
   });
@@ -96,3 +133,18 @@ describe("selectJsPlugins", () => {
     expect(ruleIds(config)).toEqual([]);
   });
 });
+
+/** Rule ids of a selected preset, sorted so assertions stay order-independent */
+function ruleIds({ rules }: ReturnType<typeof selectJsPlugins>) {
+  return Object.keys(rules ?? {}).toSorted();
+}
+
+function pluginNames({ jsPlugins }: ReturnType<typeof selectJsPlugins>) {
+  return (jsPlugins ?? []).map((entry) => (isNamedPlugin(entry) ? entry.name : entry));
+}
+
+/** Plugin names of a selected preset; entries may also be bare specifier strings */
+/** Entries may also be bare specifier strings, so narrow before reading a name */
+function isNamedPlugin(entry: ExternalPluginEntry): entry is { name: string; specifier: string } {
+  return typeof entry !== "string";
+}

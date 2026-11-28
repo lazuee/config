@@ -27,38 +27,6 @@ const aliasPatterns = {
   "~ui/*": ["./src/components/*"],
 } satisfies Record<string, string[]>;
 
-function write(filePath: string, contents: string) {
-  fs.writeFileSync(filePath, contents);
-}
-
-function mkdir(dir: string) {
-  fs.mkdirSync(dir, { recursive: true });
-}
-
-/** A path stub where only package directories "exist" */
-function packageExists(absolutePath: string): boolean {
-  return absolutePath.endsWith("@oxlint/plugins");
-}
-
-function fixtureRoot(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "prefer-alias-"));
-  const files = [
-    "public/logo.svg",
-    "src/App.tsx",
-    "src/assets/logo.svg",
-    "src/components/api-tester.tsx",
-    "src/pages/home/index.tsx",
-  ];
-
-  for (const relativePath of files) {
-    const target = path.join(root, relativePath);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, "export const value = 1;\n");
-  }
-
-  return root;
-}
-
 describe("resolveModulePath", () => {
   it("returns the path unchanged when the file exists", () => {
     const root = fixtureRoot();
@@ -92,15 +60,25 @@ describe("capturePathRemainder", () => {
   it("captures the wildcard remainder", () => {
     const root = fixtureRoot();
 
-    expect(capturePathRemainder(path.join(root, "src/components/x.ts"), root, "./src/*")).toBe(
-      "components/x.ts",
-    );
+    expect(
+      capturePathRemainder({
+        absolutePath: path.join(root, "src/components/x.ts"),
+        basePath: root,
+        pathPattern: "./src/*",
+      }),
+    ).toBe("components/x.ts");
   });
 
   it("does not match a sibling directory sharing the prefix", () => {
     const root = fixtureRoot();
 
-    expect(capturePathRemainder(path.join(root, "src2/x.ts"), root, "./src/*")).toBeNull();
+    expect(
+      capturePathRemainder({
+        absolutePath: path.join(root, "src2/x.ts"),
+        basePath: root,
+        pathPattern: "./src/*",
+      }),
+    ).toBeNull();
   });
 
   it("does not leak the normalized segment into a deep remainder", () => {
@@ -110,35 +88,71 @@ describe("capturePathRemainder", () => {
     // Guarded because `path.join` collapses nothing here, but a raw `//` or
     // `/./` reaches this function from `path.resolve` on unnormalized input
     expect(
-      capturePathRemainder(`${path.join(root, "src")}//components/x.ts`, root, "./src/*"),
+      capturePathRemainder({
+        absolutePath: `${path.join(root, "src")}//components/x.ts`,
+        basePath: root,
+        pathPattern: "./src/*",
+      }),
     ).toBe("components/x.ts");
     expect(
-      capturePathRemainder(`${path.join(root, "src")}/./components/x.ts`, root, "./src/*"),
+      capturePathRemainder({
+        absolutePath: `${path.join(root, "src")}/./components/x.ts`,
+        basePath: root,
+        pathPattern: "./src/*",
+      }),
     ).toBe("components/x.ts");
-    expect(capturePathRemainder(deep, root, "./src/*")).toBe("components/x.ts");
+    expect(
+      capturePathRemainder({ absolutePath: deep, basePath: root, pathPattern: "./src/*" }),
+    ).toBe("components/x.ts");
   });
 
   it("matches wildcard-free patterns exactly", () => {
     const root = fixtureRoot();
 
-    expect(capturePathRemainder(path.join(root, "src/assets"), root, "./src/assets")).toBe("");
     expect(
-      capturePathRemainder(path.join(root, "src/assets/logo.svg"), root, "./src/assets"),
+      capturePathRemainder({
+        absolutePath: path.join(root, "src/assets"),
+        basePath: root,
+        pathPattern: "./src/assets",
+      }),
+    ).toBe("");
+    expect(
+      capturePathRemainder({
+        absolutePath: path.join(root, "src/assets/logo.svg"),
+        basePath: root,
+        pathPattern: "./src/assets",
+      }),
     ).toBeNull();
   });
 
   it("honours a wildcard suffix in the path pattern", () => {
     const root = fixtureRoot();
 
-    expect(capturePathRemainder(path.join(root, "src/App.tsx"), root, "./src/*.tsx")).toBe("App");
-    expect(capturePathRemainder(path.join(root, "src/App.css"), root, "./src/*.tsx")).toBeNull();
+    expect(
+      capturePathRemainder({
+        absolutePath: path.join(root, "src/App.tsx"),
+        basePath: root,
+        pathPattern: "./src/*.tsx",
+      }),
+    ).toBe("App");
+    expect(
+      capturePathRemainder({
+        absolutePath: path.join(root, "src/App.css"),
+        basePath: root,
+        pathPattern: "./src/*.tsx",
+      }),
+    ).toBeNull();
   });
 
   it("normalizes separators in the remainder", () => {
     const root = fixtureRoot();
 
     expect(
-      capturePathRemainder(path.join(root, "public/nested/deep.svg"), root, "./public/*"),
+      capturePathRemainder({
+        absolutePath: path.join(root, "public/nested/deep.svg"),
+        basePath: root,
+        pathPattern: "./public/*",
+      }),
     ).toBe("nested/deep.svg");
   });
 });
@@ -222,6 +236,25 @@ describe("findAliasTarget", () => {
     expect(findAliasTarget("@scope/pkg", root, aliasPatterns)).toBeNull();
   });
 });
+
+function fixtureRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "prefer-alias-"));
+  const files = [
+    "public/logo.svg",
+    "src/App.tsx",
+    "src/assets/logo.svg",
+    "src/components/api-tester.tsx",
+    "src/pages/home/index.tsx",
+  ];
+
+  for (const relativePath of files) {
+    const target = path.join(root, relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, "export const value = 1;\n");
+  }
+
+  return root;
+}
 
 describe("preserveExtensionOmission", () => {
   it("drops an extension that resolution added", () => {
@@ -324,6 +357,11 @@ describe("isInstalledPackage", () => {
   });
 });
 
+/** A path stub where only package directories "exist" */
+function packageExists(absolutePath: string) {
+  return absolutePath.endsWith("@oxlint/plugins");
+}
+
 describe("resolveModulePath", () => {
   it("retries a miss once a probe directory gained an entry", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "resolve-retry-"));
@@ -344,57 +382,6 @@ describe("resolveModulePath", () => {
  */
 describe("prefer-alias (cli integration)", () => {
   const pluginBundle = ensurePluginBundle();
-
-  function lintFixture(files: Record<string, string>): string[] {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "prefer-alias-cli-"));
-
-    const alias = {
-      "@oxlint/*": ["./tools/oxlint/*"],
-      "@/*": ["./src/*"],
-      "@utils/*": ["./utils/*"],
-    };
-    write(path.join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: alias } }));
-    write(
-      path.join(root, ".oxlintrc.json"),
-      JSON.stringify({
-        jsPlugins: [pluginBundle],
-        rules: { "lazuee/prefer-alias": "error" },
-      }),
-    );
-    // An npm package that shares the `@oxlint/` alias prefix must never be rewritten
-    const packageDir = path.join(root, "node_modules", "@oxlint", "plugins");
-    mkdir(packageDir);
-    write(path.join(packageDir, "package.json"), '{"name":"@oxlint/plugins","main":"i.js"}');
-    write(path.join(packageDir, "index.js"), "export const definePlugin = 1;");
-
-    for (const [relativePath, source] of Object.entries(files)) {
-      const target = path.join(root, relativePath);
-      mkdir(path.dirname(target));
-      write(target, source);
-    }
-
-    const result = Bun.spawnSync([oxBinary, "--config", ".oxlintrc.json", "--format=json", "."], {
-      cwd: root,
-    });
-    // SAFETY: `--format=json` makes oxlint emit its own report shape, so the
-    // parsed value has exactly the `diagnostics` field read below
-    const report = JSON.parse(result.stdout.toString()) as { diagnostics: Diagnostic[] };
-
-    fs.rmSync(root, { force: true, recursive: true });
-    // Diagnostics arrive per thread, so file order is not stable across runs
-    return report.diagnostics
-      .filter((diagnostic) => diagnostic.code.includes("prefer-alias"))
-      .map((diagnostic) => diagnostic.message)
-      .toSorted();
-  }
-
-  const moduleTree = {
-    "src/components/api-tester.ts": "export const value = 1;\n",
-    "tools/oxlint/index.ts": "export const plugin = 1;\n",
-    "tools/oxlint/rules/prefer-alias/rule.ts": "export const preferAlias = 1;\n",
-    "utils/format.ts": "export const format = 1;\n",
-    "src/assets/logo.svg": "<svg />\n",
-  };
 
   test("rewrites a root-level re-export to the shortest alias", () => {
     const messages = lintFixture({
@@ -465,4 +452,62 @@ describe("prefer-alias (cli integration)", () => {
 
     expect(messages).toEqual([]);
   });
+
+  function lintFixture(files: Record<string, string>) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "prefer-alias-cli-"));
+
+    const alias = {
+      "@oxlint/*": ["./tools/oxlint/*"],
+      "@/*": ["./src/*"],
+      "@utils/*": ["./utils/*"],
+    };
+    write(path.join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: alias } }));
+    write(
+      path.join(root, ".oxlintrc.json"),
+      JSON.stringify({
+        jsPlugins: [pluginBundle],
+        rules: { "lazuee/prefer-alias": "error" },
+      }),
+    );
+    // An npm package that shares the `@oxlint/` alias prefix must never be rewritten
+    const packageDir = path.join(root, "node_modules", "@oxlint", "plugins");
+    mkdir(packageDir);
+    write(path.join(packageDir, "package.json"), '{"name":"@oxlint/plugins","main":"i.js"}');
+    write(path.join(packageDir, "index.js"), "export const definePlugin = 1;");
+
+    for (const [relativePath, source] of Object.entries(files)) {
+      const target = path.join(root, relativePath);
+      mkdir(path.dirname(target));
+      write(target, source);
+    }
+
+    const args = [oxBinary, "--config", ".oxlintrc.json", "--format=json", "."];
+    const { stdout } = Bun.spawnSync(args, { cwd: root });
+    // SAFETY: `--format=json` makes oxlint emit its own report shape, so the
+    // parsed value has exactly the `diagnostics` field read below
+    const { diagnostics } = JSON.parse(stdout.toString()) as { diagnostics: Diagnostic[] };
+
+    fs.rmSync(root, { force: true, recursive: true });
+    // Diagnostics arrive per thread, so file order is not stable across runs
+    return diagnostics
+      .filter(({ code }) => code.includes("prefer-alias"))
+      .map(({ message }) => message)
+      .toSorted();
+  }
+
+  const moduleTree = {
+    "src/components/api-tester.ts": "export const value = 1;\n",
+    "tools/oxlint/index.ts": "export const plugin = 1;\n",
+    "tools/oxlint/rules/prefer-alias/rule.ts": "export const preferAlias = 1;\n",
+    "utils/format.ts": "export const format = 1;\n",
+    "src/assets/logo.svg": "<svg />\n",
+  };
 });
+
+function write(filePath: string, contents: string) {
+  fs.writeFileSync(filePath, contents);
+}
+
+function mkdir(dir: string) {
+  fs.mkdirSync(dir, { recursive: true });
+}

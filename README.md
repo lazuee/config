@@ -12,7 +12,7 @@ Shared TypeScript, Oxlint and Oxfmt configs for my projects.
 ## Install
 
 ```sh
-bun add -d @lazuee/config
+npm install -D @lazuee/config
 ```
 
 Every plugin a preset enables is a peer dependency/must be installed too; the
@@ -42,13 +42,14 @@ export default defineConfig({
 });
 ```
 
-`@lazuee/config/oxlint` is the same combination of `core`, `react` and six
+`@lazuee/config/oxlint` is the same combination of `core`, `react` and seven
 `js-plugins` entries (`lazuee`, `react-doctor`, `anti-slop`, `no-comment-slop`,
-`shadcn`, `sonarjs`), for projects that want most of it in one import.
+`shadcn`, `slopstopper`, `sonarjs`), for projects that want most of it in one
+import.
 
 | Export                       | Contents                                              |
 | ---------------------------- | ----------------------------------------------------- |
-| `oxlint`                     | `core` + `react` + the six `js-plugins` above         |
+| `oxlint`                     | `core` + `react` + the seven `js-plugins` above       |
 | `oxlint/core`                | Base rules, environment, shared `ignorePatterns`      |
 | `oxlint/react`               | `react`, `react-perf` and `jsx-a11y` rules            |
 | `oxlint/js-plugins`          | Third-party and local js-plugins with their rule sets |
@@ -66,6 +67,22 @@ preset throws a named error rather than letting the plugin fail obscurely.
 `oxlint/tanstack/js-plugins` rules fire on generic JSX (they recommend TanStack
 replacements), so it is opt-in rather than part of `js-plugins`.
 
+### Where presets overlap
+
+`anti-slop` and `slopstopper` share four rules (`no-unsafe-dictionary-type`,
+`no-known-value-widening`, `no-unknown-returns`, `no-unknown-type-aliases`).
+anti-slop is the newer upstream and its copies carry the extra type-evidence
+work, so `slopstopper` keeps only `off` entries for those and anti-slop reports
+them — one diagnostic and one fixer per problem either way.
+
+`slopstopper` also wins wherever the two disagree. `stepdown-order`, and the
+prefix/`typeof` forms `no-use-before-define`, `no-plusplus` and
+`unicorn/no-typeof-undefined` rewrite, turn those three core rules off.
+`no-type-predicates` is the one exception: anti-slop's `no-runtime-typeof`
+exempts `typeof` only inside a type predicate, which is exactly what
+`no-type-predicates` strips, so the exemption is re-enabled and the predicate
+annotation kept.
+
 ### Local rules
 
 `lazuee/*` rules ship in `@lazuee/config/oxlint/rules` and are enabled by
@@ -78,6 +95,10 @@ replacements), so it is opt-in rather than part of `js-plugins`.
   are renamed together with their in-file references.
 - `no-ts-accessibility` — native class fields over `public`/`private` and TS
   parameter properties.
+- `no-ai-comments` — comments that only narrate the code beside them, so an
+  agent stops padding files with them. Directives, JSDoc and `SAFETY:`-style
+  markers stay; `allowJSDoc`, `allowDirectives` and `allow` (extra regexes)
+  tune that, and the fix deletes the comment with the line it occupied.
 - `canonical-header-names` — canonical casing for `Headers` names
   (`etag` → `ETag`), opt-in because it only applies to header code.
 
@@ -113,43 +134,34 @@ it at module load, so on TypeScript 7 the plugin throws and takes the whole
 config down.
 
 `ts-api-utils` resolves the _nearest_ `typescript`, so a TypeScript 5 has to sit
-in front of the hoisted 7. The preset ships a `postinstall` that nests it, but
-bun does not run dependency lifecycle scripts unless the package is trusted, so
-both lines are needed:
+in front of the hoisted 7. The preset ships a `postinstall` that nests it, so
+install TypeScript 5 as well:
+
+```sh
+bun add -d typescript-5@npm:typescript@5.9.3
+```
+
+Under Bun the `postinstall` only runs for a trusted package; npm runs it
+unconditionally. Bun projects also need:
 
 ```jsonc
 // package.json
 { "trustedDependencies": ["@lazuee/config"] }
 ```
 
-```sh
-bun add -d typescript-5@npm:typescript@5.9.3
-```
-
-Without them the preset throws a named error at load rather than letting the
-plugin fail obscurely. Drop this again once `ts-api-utils` supports TypeScript 7.
+Without it the preset throws a named error at load rather than letting the
+plugin fail obscurely. Drop all of this once `ts-api-utils` supports TypeScript 7.
 
 ## Rules authored here
 
-The four `lazuee/*` rules live under `tools/oxlint/rules`. They are unit tested
+The five `lazuee/*` rules live under `tools/oxlint/rules`. They are unit tested
 directly, and the CLI integration tests additionally drive the built plugin
 through the real `oxlint` binary.
 
-Three upstream plugins are vendored under `tools/oxlint/config/vendors` as
+Four upstream plugins are vendored under `tools/oxlint/config/vendors` as
 self-contained bundles pinned to a commit (`anti-slop`, `no-comment-slop`,
-`shadcn`). They are generated — never edit them; re-run
+`shadcn`, `slopstopper`). They are generated — never edit them; re-run
 `bun run scripts/build-vendors.ts [ref] [--check]` after bumping a ref.
-
-## Installing
-
-`.dist/` is committed, so a direct install needs no build step:
-
-```sh
-bun add -d github:lazuee/config
-```
-
-Lifecycle scripts stay blocked by default and nothing is lost; the package is
-consumed as shipped.
 
 ## Development
 
@@ -157,22 +169,8 @@ consumed as shipped.
 bun run build        # bundle tools/ into .dist/ (also emits declarations)
 ```
 
-`.dist/` is build output that is deliberately tracked: `github:` installs
-raw-clone the repo and ignore `files`, so the only way a consumer reaches the
-package is via committed output. Re-run `bun run build` and commit the result
-whenever source changes, otherwise consumers get a stale bundle. `prepare` is
-intentionally absent — it would need `bun pm trust` and `@types/bun`.
-
-A committed hook keeps the bundle honest, and is worth enabling once per
-clone since `core.hooksPath` is not itself committed:
-
-```sh
-git config core.hooksPath .githooks
-```
-
-It rebuilds and stages `.dist/` when a commit touches build inputs, and skips
-doc-only commits. CI runs the same check, so a missing hook cannot land drift
-on `main`.
+`bun run build` regenerates it locally. `prepare` is intentionally absent — it would
+need `bun pm trust` and `@types/bun`.
 
 ```sh
 bun run check        # lint, format check, typecheck, tests
@@ -187,7 +185,7 @@ built `.dist/`, so build before linting.
 
 Bun and Node are pinned in `mise.toml`; `mise install` provisions both and
 `mise exec -- <cmd>` (or `mise activate`) puts them on `PATH`. The lockfile from
-`mise lock` is committed so CI and other machines resolve the same builds.
+`mise lock` is committed so other machines resolve the same builds.
 
 The current version is exactly what mise runs; it fails fast instead of quietly
 running a different one.

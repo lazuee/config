@@ -107,15 +107,9 @@ export interface VendorResult {
 /** node builtins (bare and `node:`-prefixed) stay external in a node bundle */
 const NODE_BUILTINS = new Set([...builtinModules, ...builtinModules.map((mod) => `node:${mod}`)]);
 
-const escapeRegExp = (value: string): string => value.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
-function isBannerFactory(
-  banner: VendorOptions["banner"],
-): banner is (context: BannerContext) => string {
-  return typeof banner === "function";
-}
-
-const run = (command: string[], cwd: string): string => {
+const run = (command: string[], cwd: string) => {
   const result = Bun.spawnSync(command, { cwd, stderr: "inherit" });
   if (result.exitCode !== 0) throw new Error(`${command.join(" ")} failed in ${cwd}`);
 
@@ -125,10 +119,10 @@ const run = (command: string[], cwd: string): string => {
 /** Index of the `}` that closes the object opened at `open`, or -1 */
 const matchBrace = (text: string, open: number): number => {
   let depth = 0;
-  for (let i = open; i < text.length; i += 1) {
-    if (text[i] === "{") depth += 1;
+  for (let i = open; i < text.length; ++i) {
+    if (text[i] === "{") ++depth;
     else if (text[i] === "}") {
-      depth -= 1;
+      --depth;
       if (depth === 0) return i;
     }
   }
@@ -143,34 +137,30 @@ const matchBrace = (text: string, open: number): number => {
  * so take the one with the most bare rule-id keys: preset entries are
  * namespaced (`"ns/rule": …`) and never match.
  */
-const extractBundleRuleIds = (bundle: string): string[] => {
+const extractBundleRuleIds = (bundle: string) => {
   let best: string[] = [];
   for (const marker of bundle.matchAll(/\brules\s*[:=]\s*\{/gu)) {
     const open = bundle.indexOf("{", marker.index);
     const close = matchBrace(bundle, open);
     if (close === -1) continue;
     const ids = [...bundle.slice(open, close + 1).matchAll(/"(?<id>[a-z0-9-]+)":/gu)].flatMap(
-      ({ groups }) => (groups?.id === undefined ? [] : [groups.id]),
+      ({ groups }) => (typeof groups?.id === "undefined" ? [] : [groups.id]),
     );
     if (ids.length > best.length) best = ids;
   }
-  if (best.length === 0) {
-    throw new Error(
-      "could not locate the plugin rules registry in the bundle — upstream changed its plugin shape; review the generated output by hand",
-    );
-  }
-  return best;
+  if (best.length > 0) return best;
+
+  throw new Error(
+    "could not locate the plugin rules registry in the bundle — upstream changed its plugin shape; review the generated output by hand",
+  );
 };
 
 /** Rule ids the preset enables, keyed as `"<namespace>/<id>"` */
-const extractConfiguredRuleIds = async ({
-  configFile,
-  namespace,
-}: RuleSyncOptions): Promise<string[]> => {
+const extractConfiguredRuleIds = async ({ configFile, namespace }: RuleSyncOptions) => {
   const source = await readFile(configFile, "utf-8");
   const pattern = new RegExp(`"${escapeRegExp(namespace)}/(?<id>[a-z0-9-]+)":`, "gu");
   return [...source.matchAll(pattern)].flatMap(({ groups }) =>
-    groups?.id === undefined ? [] : [groups.id],
+    typeof groups?.id === "undefined" ? [] : [groups.id],
   );
 };
 
@@ -184,7 +174,7 @@ const assertRulesInSync = async (
   rules: RuleSyncOptions,
   cwd: string,
   log: (message: string) => void,
-): Promise<void> => {
+) => {
   const bundleRuleIds = extractBundleRuleIds(bundle);
   const configuredRuleIds = new Set(await extractConfiguredRuleIds(rules));
 
@@ -206,11 +196,11 @@ const assertRulesInSync = async (
 };
 
 /** Every statically imported module must be inlined; only node builtins may remain */
-const assertSelfContained = (bundle: string): void => {
+const assertSelfContained = (bundle: string) => {
   // `from "…"` marks a static import/export (import() and side-effect
   // imports have no `from`)
   const staticExternals = [...bundle.matchAll(/\bfrom\s+["'](?<spec>[^"']+)["']/gu)]
-    .flatMap((match) => (match.groups?.spec === undefined ? [] : [match.groups.spec]))
+    .flatMap(({ groups }) => (typeof groups?.spec === "undefined" ? [] : [groups.spec]))
     .filter((spec) => !NODE_BUILTINS.has(spec));
   if (staticExternals.length > 0) {
     throw new Error(
@@ -222,7 +212,7 @@ const assertSelfContained = (bundle: string): void => {
 };
 
 /** Apply find/replace pairs to a bundle, in order */
-const applyReplacements = (text: string, replacements: Replacement[]): string => {
+const applyReplacements = (text: string, replacements: Replacement[]) => {
   let result = text;
   for (const { find, replace } of replacements) result = result.replaceAll(find, replace);
 
@@ -248,33 +238,8 @@ const settle = async (
   cwd: string,
   regenerateHint: string,
 ): Promise<VendorResult["status"]> => {
-  if (checkOnly) {
-    const [current, ...existingSiblings] = await Promise.all([
-      readFile(outFile, "utf-8").catch(() => null),
-      ...siblings.map(({ outPath }) => readFile(outPath, "utf-8").catch(() => null)),
-    ]);
-    if (current === null) throw new Error(`${path.relative(cwd, outFile)} is missing`);
-
-    if (current !== content) {
-      throw new Error(
-        `${path.relative(cwd, outFile)} is not the vendoring of ${ref} — ${regenerateHint} and review the diff`,
-      );
-    }
-
-    for (const [i, { outPath, content: siblingContent }] of siblings.entries()) {
-      const label = path.relative(cwd, outPath);
-      const sibling = existingSiblings[i];
-      if (sibling === null || sibling === undefined) throw new Error(`${label} is missing`);
-
-      if (sibling !== siblingContent) {
-        throw new Error(
-          `${label} is not the vendoring of ${ref} — ${regenerateHint} and review the diff`,
-        );
-      }
-    }
-
-    return "up-to-date";
-  }
+  if (checkOnly)
+    return await verifyVendoring({ content, cwd, outFile, ref, regenerateHint, siblings });
 
   await writeFile(outFile, content);
   await Promise.all(
@@ -283,7 +248,49 @@ const settle = async (
   return "written";
 };
 
-export const vendorFromGit = async (options: VendorOptions): Promise<VendorResult> => {
+async function verifyVendoring({
+  content,
+  cwd,
+  outFile,
+  ref,
+  regenerateHint,
+  siblings,
+}: {
+  content: string;
+  cwd: string;
+  outFile: string;
+  ref: string;
+  regenerateHint: string;
+  siblings: Sibling[];
+}) {
+  const [current, ...existingSiblings] = await Promise.all([
+    readFile(outFile, "utf-8").catch(() => null),
+    ...siblings.map(({ outPath }) => readFile(outPath, "utf-8").catch(() => null)),
+  ]);
+  if (current === null) throw new Error(`${path.relative(cwd, outFile)} is missing`);
+
+  if (current !== content) {
+    throw new Error(
+      `${path.relative(cwd, outFile)} is not the vendoring of ${ref} — ${regenerateHint} and review the diff`,
+    );
+  }
+
+  for (const [i, { outPath, content: siblingContent }] of siblings.entries()) {
+    const label = path.relative(cwd, outPath);
+    const sibling = existingSiblings[i];
+    if (sibling === null || typeof sibling === "undefined") throw new Error(`${label} is missing`);
+
+    if (sibling !== siblingContent) {
+      throw new Error(
+        `${label} is not the vendoring of ${ref} — ${regenerateHint} and review the diff`,
+      );
+    }
+  }
+
+  return "up-to-date" as const;
+}
+
+export const vendorFromGit = async (options: VendorOptions) => {
   const {
     repoUrl,
     ref,
@@ -314,27 +321,27 @@ export const vendorFromGit = async (options: VendorOptions): Promise<VendorResul
 
     const entryPoints = [
       path.join(cloneDir, entrypoint),
-      ...auxiliary.map((file) => path.join(cloneDir, file.entrypoint)),
+      ...auxiliary.map(({ entrypoint: auxEntrypoint }) => path.join(cloneDir, auxEntrypoint)),
     ];
 
-    const build = await Bun.build({
+    const { logs, outputs, success } = await Bun.build({
       entrypoints: entryPoints,
       external,
       format: "esm",
       target: "node",
     });
 
-    if (!(build.success && build.outputs.length === entryPoints.length))
-      throw new Error(`bundling failed: ${build.logs.map(String).join("\n")}`);
+    if (!success || outputs.length !== entryPoints.length)
+      throw new Error(`bundling failed: ${logs.map(String).join("\n")}`);
 
-    const [mainOutput, ...auxiliaryOutputs] = build.outputs;
+    const [mainOutput, ...auxiliaryOutputs] = outputs;
     if (!mainOutput) throw new Error("bundling failed: missing output");
 
     // Bun emits a `// <path>` module comment relative to cwd, so it names the
     // throwaway clone dir and, for inlined dependencies, bun's layout-specific
     // `node_modules/.bun/…` path; strip both so re-vendoring stays byte-stable
     const cloneDirPattern = new RegExp(`^// \\S*${escapeRegExp(path.basename(cloneDir))}/`, "gmu");
-    const toBundle = async (output: Bun.BuildArtifact): Promise<string> => {
+    const toBundle = async (output: Bun.BuildArtifact) => {
       const raw = await output.text();
       return raw.replaceAll(cloneDirPattern, "// ").replaceAll(/^\/\/ .*node_modules\/.*\n/gmu, "");
     };
@@ -347,13 +354,13 @@ export const vendorFromGit = async (options: VendorOptions): Promise<VendorResul
     const content = header + bundle;
 
     const siblings = await Promise.all(
-      auxiliary.map(async (file, index) => {
+      auxiliary.map(async ({ fileName }, index) => {
         const output = auxiliaryOutputs[index];
         if (!output) throw new Error("bundling failed: missing auxiliary output");
         const auxBundle = await toBundle(output);
         assertSelfContained(auxBundle);
         return {
-          outPath: path.join(path.dirname(outFile), file.fileName),
+          outPath: path.join(path.dirname(outFile), fileName),
           content: header + auxBundle,
         };
       }),
@@ -362,8 +369,15 @@ export const vendorFromGit = async (options: VendorOptions): Promise<VendorResul
     const status = await settle(outFile, content, siblings, checkOnly, ref, cwd, regenerateHint);
     if (status === "up-to-date") log(`${repoUrl}@${commit} is up to date`);
     else log(`Vendored ${repoUrl}@${commit} to ${outFile}`);
-    return { commit, outFile, status };
+    const result: VendorResult = { commit, outFile, status };
+    return result;
   } finally {
     await rm(cloneDir, { force: true, recursive: true });
   }
 };
+
+function isBannerFactory(
+  banner: VendorOptions["banner"],
+): banner is (context: BannerContext) => string {
+  return typeof banner === "function";
+}

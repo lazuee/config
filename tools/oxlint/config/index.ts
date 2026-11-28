@@ -14,10 +14,11 @@ const config = defineConfig({
       "anti-slop",
       "no-comment-slop",
       "shadcn",
+      "slopstopper",
       "sonarjs",
     ]),
   ],
-  ignorePatterns: [...(coreConfig.ignorePatterns ?? [])],
+  ignorePatterns: coreConfig.ignorePatterns,
 });
 
 export default config;

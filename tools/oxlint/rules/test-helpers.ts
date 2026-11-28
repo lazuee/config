@@ -7,7 +7,18 @@ const repoRoot = path.resolve(import.meta.dir, "../../..");
 export const pluginBundle = path.join(repoRoot, ".dist", "tools", "oxlint", "rules", "index.js");
 export const oxBinary = path.join(repoRoot, "node_modules", ".bin", "oxlint");
 
-function buildPlugin(): void {
+/**
+ * The built plugin bundle, building it once per test process when `/.dist` is
+ * absent. Integration tests drive the real `oxlint` binary, which needs the
+ * bundle; making that implicit keeps a fresh clone from silently skipping them
+ */
+export function ensurePluginBundle() {
+  if (!fs.existsSync(pluginBundle)) buildPlugin();
+
+  return pluginBundle;
+}
+
+function buildPlugin() {
   const result = Bun.spawnSync(["bun", "run", "build"], {
     cwd: repoRoot,
     stderr: "inherit",
@@ -18,15 +29,4 @@ function buildPlugin(): void {
   // The build is best-effort here; a missing artifact would surface as a
   // confusing "plugin not found" from oxlint instead of a clear failure
   if (!fs.existsSync(pluginBundle)) throw new Error(`build did not emit ${pluginBundle}`);
-}
-
-/**
- * The built plugin bundle, building it once per test process when `/.dist` is
- * absent. Integration tests drive the real `oxlint` binary, which needs the
- * bundle; making that implicit keeps a fresh clone from silently skipping them
- */
-export function ensurePluginBundle(): string {
-  if (!fs.existsSync(pluginBundle)) buildPlugin();
-
-  return pluginBundle;
 }

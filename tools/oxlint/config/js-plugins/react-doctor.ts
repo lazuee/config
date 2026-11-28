@@ -31,6 +31,8 @@ interface PackageJson {
   peerDependencies?: Record<string, string>;
 }
 
+const root = findProjectRoot(process.cwd());
+
 function findProjectRoot(cwd: string): string {
   let dir = cwd;
   while (true) {
@@ -45,37 +47,6 @@ function findProjectRoot(cwd: string): string {
   }
 }
 
-function hasNextConfig(root: string): boolean {
-  return NEXT_CONFIG_FILENAMES.some((filename) => existsSync(path.join(root, filename)));
-}
-
-function readPackageJson(root: string): PackageJson | null {
-  const packageJsonPath = path.join(root, "package.json");
-  if (!existsSync(packageJsonPath)) return null;
-
-  try {
-    // SAFETY: only the optional dependency maps are read from this parsed package.json
-    return JSON.parse(readFileSync(packageJsonPath, "utf-8")) as PackageJson;
-  } catch (error) {
-    console.error(`could not read ${packageJsonPath}: ${String(error)}`);
-    return null;
-  }
-}
-
-function hasNextDependency(root: string): boolean {
-  const packageJson = readPackageJson(root);
-  if (!packageJson) return false;
-
-  return [
-    packageJson.dependencies,
-    packageJson.devDependencies,
-    packageJson.optionalDependencies,
-    packageJson.peerDependencies,
-  ].some((dependencies) => Boolean(dependencies?.next));
-}
-
-const root = findProjectRoot(process.cwd());
-
 /**
  * Detection walks for `package.json`, parses it and parses `tsconfig.json`,
  * all synchronously. Memoizing keeps that to one pass: `nextjsRules` below,
@@ -83,20 +54,6 @@ const root = findProjectRoot(process.cwd());
  * files, and a caller selecting this plugin more than once would repeat it
  */
 let projectProfile: { usesAutomaticJsxRuntime: boolean; usesNextjs: boolean } | undefined;
-
-function detectProjectProfile(): { usesAutomaticJsxRuntime: boolean; usesNextjs: boolean } {
-  if (projectProfile) return projectProfile;
-
-  const usesNextjs = hasNextConfig(root) || hasNextDependency(root);
-  const jsxMode = loadTsConfig(root).compilerOptions?.jsx;
-
-  projectProfile = {
-    usesAutomaticJsxRuntime: usesNextjs || jsxMode === "react-jsx" || jsxMode === "react-jsxdev",
-    usesNextjs,
-  };
-
-  return projectProfile;
-}
 
 // SAFETY: `nextjsRules` is a flat `ruleId -> "off"` map derived from the
 // plugin's own `ruleId -> severity` declarations
@@ -106,13 +63,13 @@ const nextjsRules = Object.fromEntries(
     .map(([rule]) => [rule, "off" as RuleSeverity]),
 ) as Record<string, RuleSeverity>;
 
+const { usesAutomaticJsxRuntime, usesNextjs } = detectProjectProfile();
+
 export const reactDoctorConfig = defineConfig({
   overrides: [
     {
       files: ["*.jsx", "*.tsx"],
-      rules: detectProjectProfile().usesAutomaticJsxRuntime
-        ? {}
-        : { "react-doctor/react-in-jsx-scope": "error" },
+      rules: usesAutomaticJsxRuntime ? {} : { "react-doctor/react-in-jsx-scope": "error" },
     },
   ],
   rules: {
@@ -286,6 +243,63 @@ export const reactDoctorConfig = defineConfig({
  * off. Applied after construction so the gate is a statement rather than a
  * conditional spread, and `nextjsRules` is only touched when it applies
  */
-if (!detectProjectProfile().usesNextjs) Object.assign(reactDoctorConfig.rules, nextjsRules);
+if (!usesNextjs) Object.assign(reactDoctorConfig.rules, nextjsRules);
+
+function detectProjectProfile(): { usesAutomaticJsxRuntime: boolean; usesNextjs: boolean } {
+  if (projectProfile) return projectProfile;
+
+  const nextjs = hasNextConfig(root) || hasNextDependency(root);
+  const { compilerOptions } = loadTsConfig(root);
+
+  projectProfile = {
+    usesAutomaticJsxRuntime: nextjs || isAutomaticJsxRuntime(compilerOptions?.jsx),
+    usesNextjs: nextjs,
+  };
+
+  return projectProfile;
+}
+
+function isAutomaticJsxRuntime(jsxMode: string | undefined) {
+  switch (jsxMode) {
+    case "react-jsx":
+    case "react-jsxdev": {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function hasNextConfig(projectRoot: string) {
+  return NEXT_CONFIG_FILENAMES.some((filename) => existsSync(path.join(projectRoot, filename)));
+}
+
+function hasNextDependency(projectRoot: string) {
+  const packageJson = readPackageJson(projectRoot);
+
+  return (
+    packageJson !== null &&
+    [
+      packageJson.dependencies,
+      packageJson.devDependencies,
+      packageJson.optionalDependencies,
+      packageJson.peerDependencies,
+    ].some((dependencies) => Boolean(dependencies?.next))
+  );
+}
+
+function readPackageJson(projectRoot: string): PackageJson | null {
+  const packageJsonPath = path.join(projectRoot, "package.json");
+  if (!existsSync(packageJsonPath)) return null;
+
+  try {
+    // SAFETY: only the optional dependency maps are read from this parsed package.json
+    return JSON.parse(readFileSync(packageJsonPath, "utf-8")) as PackageJson;
+  } catch (error) {
+    console.error(`could not read ${packageJsonPath}: ${String(error)}`);
+    return null;
+  }
+}
 
 export default reactDoctorConfig;

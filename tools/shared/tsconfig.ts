@@ -19,141 +19,6 @@ export interface AliasConfig {
 
 const emptyConfig: AliasConfig = { aliasPatterns: {}, basePath: "" };
 
-function readStringLiteral(source: string, start: number): number {
-  let index = start + 1;
-  while (index < source.length) {
-    const char = source.charAt(index);
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    index += 1;
-    if (char === `"`) break;
-  }
-  return index;
-}
-
-/** Returns the index just past a comment, or `index` when none starts there */
-function skipComment(source: string, index: number): number {
-  const char = source.charAt(index);
-  const next = source.charAt(index + 1);
-
-  if (char !== "/" || (next !== "/" && next !== "*")) return index;
-
-  if (next === "/") {
-    let end = index + 2;
-    while (end < source.length && source[end] !== "\n") end += 1;
-
-    return end;
-  }
-
-  let end = index + 2;
-  while (end < source.length && !(source[end] === "*" && source[end + 1] === "/")) end += 1;
-
-  return end + 2;
-}
-
-function skipWhitespace(source: string, index: number): number {
-  let end = index;
-  while (end < source.length && /\s/u.test(source.charAt(end))) end += 1;
-
-  return end;
-}
-
-function closesCollection(source: string, index: number): boolean {
-  const next = source[skipWhitespace(source, index)];
-  return next === "}" || next === "]";
-}
-
-/**
- * Removes `//` and block comments plus trailing commas, skipping the contents
- * of string literals so values like "http://localhost" survive
- */
-export function stripJsonComments(source: string): string {
-  const { length } = source;
-  const parts: string[] = [];
-  let chunkStart = 0;
-  let index = 0;
-
-  while (index < length) {
-    const char = source.charAt(index);
-
-    if (char === `"`) {
-      index = readStringLiteral(source, index);
-      continue;
-    }
-
-    const commentEnd = skipComment(source, index);
-    if (commentEnd !== index) {
-      parts.push(source.slice(chunkStart, index));
-      index = commentEnd;
-      chunkStart = index;
-      continue;
-    }
-
-    if (char === "," && closesCollection(source, index + 1)) {
-      parts.push(source.slice(chunkStart, index));
-      index += 1;
-      chunkStart = index;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  parts.push(source.slice(chunkStart));
-  return parts.join("");
-}
-
-function resolveExtendsPath(fromFile: string, parent: string): string | null {
-  if (!parent.startsWith(".") && !path.isAbsolute(parent)) {
-    // Package-relative extends (e.g. "@tsconfig/bun/tsconfig") is out of scope.
-    return null;
-  }
-
-  const resolved = path.resolve(path.dirname(fromFile), parent);
-  if (fs.existsSync(resolved)) return resolved;
-
-  const withExtension = `${resolved.replace(/\.json$/u, "")}.json`;
-  return fs.existsSync(withExtension) ? withExtension : null;
-}
-
-/** `extends` accepts a single path or a list of them, in either precedence order */
-function toExtendsList(extendsValue: string | string[] | undefined): string[] {
-  if (extendsValue === undefined) return [];
-  return Array.isArray(extendsValue) ? extendsValue : [extendsValue];
-}
-
-function mergeTsConfigs(base: TsConfig, override: TsConfig): TsConfig {
-  return {
-    ...base,
-    ...override,
-    compilerOptions: { ...base.compilerOptions, ...override.compilerOptions },
-  };
-}
-
-function parseTsConfigFile(filePath: string, seen: Set<string>): TsConfig {
-  if (seen.has(filePath)) return {};
-
-  seen.add(filePath);
-
-  // SAFETY: `stripJsonComments` only removes comments and trailing commas, so
-  // the text stays the author's tsconfig JSON; `TsConfig` names exactly the
-  // fields read below, and each is optional-chained at the use site
-  const parsed = JSON.parse(stripJsonComments(fs.readFileSync(filePath, "utf-8"))) as TsConfig;
-  const parents = toExtendsList(parsed.extends);
-  let merged: TsConfig = {};
-
-  for (const parent of parents) {
-    const parentPath = resolveExtendsPath(filePath, parent);
-    if (!parentPath) continue;
-
-    merged = mergeTsConfigs(merged, parseTsConfigFile(parentPath, seen));
-  }
-
-  return mergeTsConfigs(merged, parsed);
-}
-
 const cacheMeta = Symbol("cacheMeta");
 
 interface CachedConfig {
@@ -165,23 +30,15 @@ interface CachedConfig {
 
 const configCache = new Map<string, CachedConfig>();
 
-function mtimeOf(filePath: string): number | null {
-  try {
-    return fs.statSync(filePath).mtimeMs;
-  } catch {
-    return null;
-  }
-}
+export function loadTsConfigAliases(cwd: string) {
+  const { compilerOptions } = loadTsConfig(cwd);
 
-/**
- * True when every contributing file still exists with the mtime it had at
- * parse time. Keying only the root file would hide a `paths` edit in an
- * `extends` parent, which is where aliases usually live
- */
-function isConfigCached(cached: CachedConfig): boolean {
-  for (const [filePath, mtime] of cached[cacheMeta]) if (mtimeOf(filePath) !== mtime) return false;
-
-  return true;
+  return compilerOptions
+    ? {
+        aliasPatterns: compilerOptions.paths ?? {},
+        basePath: path.resolve(cwd, compilerOptions.baseUrl ?? "."),
+      }
+    : emptyConfig;
 }
 
 /**
@@ -216,12 +73,182 @@ export function loadTsConfig(cwd: string): TsConfig {
   }
 }
 
-export function loadTsConfigAliases(cwd: string): AliasConfig {
-  const { compilerOptions } = loadTsConfig(cwd);
-  if (!compilerOptions) return emptyConfig;
+/**
+ * True when every contributing file still exists with the mtime it had at
+ * parse time. Keying only the root file would hide a `paths` edit in an
+ * `extends` parent, which is where aliases usually live
+ */
+function isConfigCached(cached: CachedConfig): boolean {
+  for (const [filePath, mtime] of cached[cacheMeta]) if (mtimeOf(filePath) !== mtime) return false;
 
+  return true;
+}
+
+function parseTsConfigFile(filePath: string, seen: Set<string>): TsConfig {
+  if (seen.has(filePath)) return {};
+
+  seen.add(filePath);
+
+  // SAFETY: `stripJsonComments` only removes comments and trailing commas, so
+  // the text stays the author's tsconfig JSON; `TsConfig` names exactly the
+  // fields read below, and each is optional-chained at the use site
+  const parsed = JSON.parse(stripJsonComments(fs.readFileSync(filePath, "utf-8"))) as TsConfig;
+  const parents = toExtendsList(parsed.extends);
+  let merged: TsConfig = {};
+
+  for (const parent of parents) {
+    const parentPath = resolveExtendsPath(filePath, parent);
+    if (!parentPath) continue;
+
+    merged = mergeTsConfigs(merged, parseTsConfigFile(parentPath, seen));
+  }
+
+  return mergeTsConfigs(merged, parsed);
+}
+
+/**
+ * Removes `//` and block comments plus trailing commas, skipping the contents
+ * of string literals so values like "http://localhost" survive
+ */
+export function stripJsonComments(source: string) {
+  const { length } = source;
+  const parts: string[] = [];
+  let chunkStart = 0;
+  let index = 0;
+
+  while (index < length) {
+    const char = source.charAt(index);
+
+    if (char === '"') {
+      index = readStringLiteral(source, index);
+      continue;
+    }
+
+    const commentEnd = skipComment(source, index);
+    if (commentEnd !== index) {
+      parts.push(source.slice(chunkStart, index));
+      index = commentEnd;
+      chunkStart = index;
+      continue;
+    }
+
+    if (char === "," && closesCollection(source, index + 1)) {
+      parts.push(source.slice(chunkStart, index));
+      ++index;
+      chunkStart = index;
+      continue;
+    }
+
+    ++index;
+  }
+
+  parts.push(source.slice(chunkStart));
+  return parts.join("");
+}
+
+function readStringLiteral(source: string, start: number) {
+  let index = start + 1;
+  while (index < source.length) {
+    const char = source.charAt(index);
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    ++index;
+    if (char === '"') break;
+  }
+  return index;
+}
+
+/** Returns the index just past a comment, or `index` when none starts there */
+function skipComment(source: string, index: number): number {
+  const char = source.charAt(index);
+  const next = source.charAt(index + 1);
+
+  if (char !== "/" || !isCommentStart(next)) return index;
+
+  if (next === "/") {
+    let end = index + 2;
+    while (end < source.length && source[end] !== "\n") ++end;
+
+    return end;
+  }
+
+  let end = index + 2;
+  while (end < source.length && !isCommentClose(source, end)) ++end;
+
+  return end + 2;
+}
+
+function isCommentStart(next: string) {
+  switch (next) {
+    case "/":
+    case "*": {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function isCommentClose(source: string, index: number) {
+  return source[index] === "*" && source[index + 1] === "/";
+}
+
+function closesCollection(source: string, index: number) {
+  switch (source[skipWhitespace(source, index)]) {
+    case "}":
+    case "]": {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function skipWhitespace(source: string, index: number) {
+  let end = index;
+  while (end < source.length && /\s/u.test(source.charAt(end))) ++end;
+
+  return end;
+}
+
+/** `extends` accepts a single path or a list of them, in either precedence order */
+function toExtendsList(extendsValue: string | string[] | undefined): string[] {
+  if (typeof extendsValue === "undefined") return [];
+  return Array.isArray(extendsValue) ? extendsValue : [extendsValue];
+}
+
+function resolveExtendsPath(fromFile: string, parent: string): string | null {
+  if (!parent.startsWith(".") && !path.isAbsolute(parent)) {
+    // Package-relative extends (e.g. "@tsconfig/bun/tsconfig") is out of scope.
+    return null;
+  }
+
+  const resolved = path.resolve(path.dirname(fromFile), parent);
+  if (fs.existsSync(resolved)) return resolved;
+
+  const withExtension = `${resolved.replace(/\.json$/u, "")}.json`;
+  return fs.existsSync(withExtension) ? withExtension : null;
+}
+
+function mergeTsConfigs(base: TsConfig, override: TsConfig) {
   return {
-    aliasPatterns: compilerOptions.paths ?? {},
-    basePath: path.resolve(cwd, compilerOptions.baseUrl ?? "."),
+    ...base,
+    ...override,
+    compilerOptions: { ...base.compilerOptions, ...override.compilerOptions },
   };
+}
+
+function mtimeOf(filePath: string): number | null {
+  try {
+    const { mtimeMs } = fs.statSync(filePath);
+
+    return mtimeMs;
+  } // oxlint-disable-next-line slopstopper/handle-or-rethrow -- a miss is an expected outcome, not a failure to report
+  catch {
+    return null;
+  }
 }
