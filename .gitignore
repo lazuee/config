@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 .dist-staging/
+.dist/
 tsconfig.declarations.json
 
 # Packed tarballs
